@@ -169,9 +169,16 @@ class ArcGaugeWidget(
             }
         }
 
+        // Distinguish active charging (stationary or cable plugged + negative HV power) from driving regen
+        val speedKmh = state.getValue("speed")
+        val cablePlugged = (state.getValue("charge_cable_state") ?: 0.0) >= 0.5
+        val isNotMoving = speedKmh == null || speedKmh < 1.5
+        val isCharging = rawValue != null && rawValue < -0.8 && (cablePlugged || isNotMoving)
+
         // Active colored arc + radial pointer
         val activeColor = when {
             rawValue == null -> theme.textSecondary
+            isBipolar && isCharging -> theme.accent
             isBipolar && rawValue < -0.5 -> theme.regenGreen
             rawValue > effMin + range * 0.78 -> theme.powerOrange
             else -> theme.accent
@@ -254,6 +261,7 @@ class ArcGaugeWidget(
         val modeText = when {
             rawValue == null -> "STANDBY"
             pid == "charge_power" && rawValue > 0.2 -> "LADEN"
+            isBipolar && isCharging -> "LADEN"
             isBipolar && rawValue < -1.0 -> "REKUPERATION"
             isBipolar && rawValue > max * 0.72 -> "BOOST"
             isBipolar -> "ECO DRIVE"

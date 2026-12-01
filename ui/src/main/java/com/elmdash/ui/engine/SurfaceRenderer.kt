@@ -114,10 +114,18 @@ class SurfaceRenderer(
         markDirty()
     }
 
+    private fun currentDensity(): Float = (surfaceDpi.takeIf { it > 0 } ?: 160) / 160f
+
+    private fun currentGridWidth(): Float =
+        lastGridArea.width().takeIf { it > 10f } ?: surfaceWidth.toFloat().coerceAtLeast(1f)
+
+    private fun endlessPageStride(gridWidth: Float, density: Float): Float =
+        gridWidth + (GUTTER_DP * density) * 2f
+
     fun setEndlessScrollMode(enabled: Boolean) {
         if (endlessScrollMode != enabled) {
             endlessScrollMode = enabled
-            val pageW = lastGridArea.width().takeIf { it > 10f } ?: surfaceWidth.toFloat().coerceAtLeast(1f)
+            val pageW = endlessPageStride(currentGridWidth(), currentDensity())
             endlessScrollX = activePageIndex * pageW
             markDirty()
         }
@@ -126,7 +134,7 @@ class SurfaceRenderer(
     fun setPage(index: Int) {
         if (pages.isEmpty()) return
         activePageIndex = index.coerceIn(0, pages.lastIndex)
-        val pageW = lastGridArea.width().takeIf { it > 10f } ?: surfaceWidth.toFloat().coerceAtLeast(1f)
+        val pageW = endlessPageStride(currentGridWidth(), currentDensity())
         endlessScrollX = activePageIndex * pageW
         markDirty()
     }
@@ -150,7 +158,8 @@ class SurfaceRenderer(
      */
     fun handleScroll(distanceX: Float): Boolean {
         if (pages.size <= 1) return false
-        val pageW = lastGridArea.width().takeIf { it > 10f } ?: surfaceWidth.toFloat().coerceAtLeast(1f)
+        val gridW = currentGridWidth()
+        val pageW = endlessPageStride(gridW, currentDensity())
         if (endlessScrollMode) {
             val totalW = pageW * pages.size
             var nextX = (endlessScrollX + distanceX) % totalW
@@ -161,7 +170,7 @@ class SurfaceRenderer(
             return true
         } else {
             swipeAccumX += distanceX
-            val threshold = (pageW * 0.16f).coerceAtLeast(80f)
+            val threshold = (gridW * 0.16f).coerceAtLeast(80f)
             if (swipeAccumX > threshold) {
                 swipeAccumX = 0f
                 nextPage()
@@ -195,9 +204,11 @@ class SurfaceRenderer(
      * against the rendered tab pills. Returns the newly selected page index, or null if no tab was hit.
      */
     fun handleTabTap(x: Float, y: Float): Int? {
-        val pad = 10f
+        val density = currentDensity()
+        val padX = 3f * density
+        val padY = 8f * density
         for ((idx, rect) in tabHitRects) {
-            if (x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad) {
+            if (x >= rect.left - padX && x <= rect.right + padX && y >= rect.top - padY && y <= rect.bottom + padY) {
                 setPage(idx)
                 return idx
             }
@@ -224,7 +235,7 @@ class SurfaceRenderer(
         val area = lastGridArea
         if (area.width() <= 1f || area.height() <= 1f) return
         val density = (dpi.takeIf { it > 0 } ?: 160) / 160f
-        dragGhostGridRect = gridEngine.computeWidgetBounds(col, row, colSpan, rowSpan, area, 8f * density)
+        dragGhostGridRect = gridEngine.computeWidgetBounds(col, row, colSpan, rowSpan, area, GUTTER_DP * density)
     }
 
     fun clearDragGhost() {
@@ -307,7 +318,7 @@ class SurfaceRenderer(
     ) {
         val full = Rect(0, 0, width, height)
         val density = (dpi.takeIf { it > 0 } ?: 160) / 160f
-        val topBarPx = (36f * density).toInt()
+        val topBarPx = ((HEADER_TOP_MARGIN_DP + HEADER_HEIGHT_DP + HEADER_BOTTOM_GAP_DP) * density).toInt()
         val previewStable = Rect(0, topBarPx, width, height)
         renderScene(
             canvas = canvas,
@@ -372,22 +383,23 @@ class SurfaceRenderer(
         bgPaint.color = theme.background
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
-        val safeRect = stable.takeIf { !it.isEmpty } ?: Rect(0, 0, width, height)
+        val outerRect = when {
+            visible.width() > 0 && visible.height() > 0 -> visible
+            stable.width() > 0 && stable.height() > 0 -> stable
+            else -> Rect(0, 0, width, height)
+        }
 
-        // Android Auto reserves top ~76-88dp above stableArea for the ActionStrip icon in the top-right.
-        // Place our tappable tab pills + LIVE badge directly in the top-left of that strip (0..safeRect.top)
-        // so ZERO vertical space is wasted and the 12x6 widget grid starts immediately at safeRect.top!
-        val headerInsideTopStrip = safeRect.top >= (44f * density)
-
-        val headerTop = if (headerInsideTopStrip) 4f * density else safeRect.top.toFloat()
-        val headerHeight = if (headerInsideTopStrip) (safeRect.top - 4f * density) else (38f * density)
+        // Keep top header strip compact and aligned with Android Auto's top-right ActionStrip icon,
+        // reclaiming full visible width & height while never colliding with the top-right button.
+        val headerTop = outerRect.top + HEADER_TOP_MARGIN_DP * density
+        val headerHeight = HEADER_HEIGHT_DP * density
 
         drawTopHeaderStrip(
             canvas = canvas,
-            left = safeRect.left.toFloat() + 10f * density,
+            left = outerRect.left.toFloat() + 6f * density,
             top = headerTop,
             height = headerHeight,
-            maxRight = safeRect.right.toFloat() - (if (headerInsideTopStrip) 92f * density else 10f * density),
+            maxRight = outerRect.right.toFloat() - ACTION_STRIP_CLEARANCE_DP * density,
             density = density,
             snapshot = snapshot,
             theme = theme
@@ -395,14 +407,23 @@ class SurfaceRenderer(
 
         val page = pages.getOrNull(activePageIndex) ?: return
 
-        val gridHeaderOffsetDp = if (headerInsideTopStrip) 0f else 38f
-        val gridArea = gridEngine.computeGridArea(safeRect, density, statusHeaderDp = gridHeaderOffsetDp)
+        val gridTop = maxOf(
+            headerTop + headerHeight + HEADER_BOTTOM_GAP_DP * density,
+            if (stable.height() > 0) minOf(stable.top.toFloat(), outerRect.top + 68f * density) else 0f
+        )
+        val gridContainer = Rect(
+            outerRect.left,
+            gridTop.toInt(),
+            outerRect.right,
+            outerRect.bottom
+        )
+        val gridArea = gridEngine.computeGridArea(gridContainer, density, statusHeaderDp = 0f)
         lastGridArea = RectF(gridArea)
-        val gutterPx = 8f * density
+        val gutterPx = GUTTER_DP * density
 
         if (endlessScrollMode && pages.size > 1) {
             // Seamless endless horizontal ribbon stitching all enabled dashboards side-by-side
-            val pageW = gridArea.width() + gutterPx * 2f
+            val pageW = endlessPageStride(gridArea.width(), density)
             val totalW = pageW * pages.size
             var normOffset = endlessScrollX % totalW
             if (normOffset < 0f) normOffset += totalW
@@ -484,12 +505,23 @@ class SurfaceRenderer(
         val pillH = (34f * density).coerceAtMost(height - 6f * density).coerceAtLeast(24f * density)
         val pillGap = 8f * density
 
+        // Compute status pill metrics first so tab placement reserves its exact width
+        val (statusColor, statusLabel) = when (snapshot.connectionState) {
+            ConnectionState.LIVE -> theme.regenGreen to String.format(Locale.US, "LIVE %.0f Hz", snapshot.pollRateHz)
+            ConnectionState.CONNECTING -> theme.accent to "CONNECTING"
+            ConnectionState.RECONNECTING -> theme.warningAmber to "CACHE"
+            ConnectionState.ERROR -> theme.criticalRed to "ERROR"
+            ConnectionState.DISCONNECTED -> theme.textSecondary to "OFFLINE"
+        }
+        statusPaint.textSize = 12.5f * density
+        val statusBlockW = 20f * density + statusPaint.measureText(statusLabel)
+
         val newTabHits = ArrayList<Pair<Int, RectF>>(pages.size)
         pages.forEachIndexed { idx, page ->
             val label = page.title.uppercase(Locale.US)
             val textW = tabTextPaint.measureText(label)
             val pillW = textW + 26f * density
-            if (cursorX + pillW > maxRight - 95f * density) return@forEachIndexed
+            if (cursorX + pillW + pillGap > maxRight - statusBlockW) return@forEachIndexed
 
             pillRect.set(cursorX, cy - pillH / 2f, cursorX + pillW, cy + pillH / 2f)
             newTabHits.add(idx to RectF(pillRect))
@@ -514,19 +546,10 @@ class SurfaceRenderer(
         tabHitRects = newTabHits
 
         // Compact live connection pill right next to the tab pills
-        val (statusColor, statusLabel) = when (snapshot.connectionState) {
-            ConnectionState.LIVE -> theme.regenGreen to String.format(Locale.US, "LIVE %.0f Hz", snapshot.pollRateHz)
-            ConnectionState.CONNECTING -> theme.accent to "CONNECTING"
-            ConnectionState.RECONNECTING -> theme.warningAmber to "CACHE"
-            ConnectionState.ERROR -> theme.criticalRed to "ERROR"
-            ConnectionState.DISCONNECTED -> theme.textSecondary to "OFFLINE"
-        }
-
         cursorX += 6f * density
-        statusPaint.textSize = 12.5f * density
         statusPaint.color = statusColor
         dotPaint.color = statusColor
-        if (cursorX + 85f * density < maxRight) {
+        if (cursorX + statusBlockW - 6f * density <= maxRight) {
             canvas.drawCircle(cursorX + 4.5f * density, cy, 4.5f * density, dotPaint)
             canvas.drawText(statusLabel, cursorX + 14f * density, cy + statusPaint.textSize * 0.35f, statusPaint)
         }
@@ -535,5 +558,10 @@ class SurfaceRenderer(
     companion object {
         private const val TAG = "SurfaceRenderer"
         private const val FRAME_INTERVAL_MS = 16L
+        private const val GUTTER_DP = 6f
+        private const val HEADER_TOP_MARGIN_DP = 3f
+        private const val HEADER_HEIGHT_DP = 44f
+        private const val HEADER_BOTTOM_GAP_DP = 3f
+        private const val ACTION_STRIP_CLEARANCE_DP = 76f
     }
 }

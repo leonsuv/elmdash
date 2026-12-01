@@ -37,13 +37,15 @@ class GridLayoutEngine(
     }
 
     fun computeGridArea(stableArea: Rect, density: Float, statusHeaderDp: Float = 28f): RectF {
-        val pad = 10f * density
+        val padSide = 4f * density
+        val padTop = 2f * density
+        val padBottom = 4f * density
         val headerPx = statusHeaderDp * density
         return RectF(
-            stableArea.left + pad,
-            stableArea.top + pad + headerPx,
-            (stableArea.right - pad).coerceAtLeast(stableArea.left + pad + 1f),
-            (stableArea.bottom - pad).coerceAtLeast(stableArea.top + pad + headerPx + 1f)
+            stableArea.left + padSide,
+            stableArea.top + padTop + headerPx,
+            (stableArea.right - padSide).coerceAtLeast(stableArea.left + padSide + 1f),
+            (stableArea.bottom - padBottom).coerceAtLeast(stableArea.top + padTop + headerPx + 1f)
         )
     }
 

@@ -49,10 +49,10 @@ data class DashboardTheme(
 
         fun light(): DashboardTheme = DashboardTheme(
             isDark = false,
-            background = Color.parseColor("#EEF2F6"),
+            background = Color.parseColor("#E4EBF2"),
             cardBackground = Color.parseColor("#FFFFFF"),
             cardSurfaceElevated = Color.parseColor("#F8FAFC"),
-            cardBorder = Color.parseColor("#D5DEE8"),
+            cardBorder = Color.parseColor("#C5D1DF"),
             textPrimary = Color.parseColor("#0B1324"),
             textSecondary = Color.parseColor("#526277"),
             accent = Color.parseColor("#0284C7"),

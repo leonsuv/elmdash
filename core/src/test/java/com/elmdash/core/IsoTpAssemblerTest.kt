@@ -85,4 +85,16 @@ class IsoTpAssemblerTest {
         """.trimIndent()
         assertTrue(IsoTpAssembler.assemble(badSeq) is IsoTpResult.Error)
     }
+
+    @Test
+    fun `returns error when ELM numbered multi-frame payload is truncated below declared length`() {
+        val truncated = """
+            023
+            0:62D8300DC80D
+            1:D80DE20DE10DD5
+        """.trimIndent()
+        val result = IsoTpAssembler.assemble(truncated)
+        assertTrue(result is IsoTpResult.Error)
+        assertTrue((result as IsoTpResult.Error).reason.contains("expected 35 bytes"))
+    }
 }

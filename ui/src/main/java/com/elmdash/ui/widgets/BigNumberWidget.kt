@@ -61,13 +61,25 @@ class BigNumberWidget(
         )
 
         val labelSize = (bounds.height() * 0.165f).coerceIn(11f, 18f)
-        labelPaint.textSize = labelSize
-        labelPaint.color = theme.textSecondary
-        canvas.drawText(label.uppercase(Locale.US), bounds.left + padX + 4f, bounds.top + padY + labelSize * 0.78f, labelPaint)
-
         unitPaint.textSize = labelSize
         unitPaint.color = theme.textSecondary
+        val unitW = if (unit.isNotEmpty()) unitPaint.measureText(unit) else 0f
         canvas.drawText(unit, bounds.right - padX, bounds.top + padY + labelSize * 0.78f, unitPaint)
+
+        labelPaint.textSize = labelSize
+        labelPaint.color = theme.textSecondary
+        val maxLabelW = (bounds.width() - padX * 2f - unitW - 12f).coerceAtLeast(24f)
+        val rawLabel = label.uppercase(Locale.US)
+        val displayLabel = if (labelPaint.measureText(rawLabel) <= maxLabelW) {
+            rawLabel
+        } else {
+            val ellipsis = "…"
+            val ellipsisW = labelPaint.measureText(ellipsis)
+            val avail = (maxLabelW - ellipsisW).coerceAtLeast(0f)
+            val count = labelPaint.breakText(rawLabel, true, avail, null)
+            if (count > 0) rawLabel.substring(0, count).trimEnd() + ellipsis else ellipsis
+        }
+        canvas.drawText(displayLabel, bounds.left + padX + 4f, bounds.top + padY + labelSize * 0.78f, labelPaint)
 
         val formatted = if (rawValue == null) {
             "--"

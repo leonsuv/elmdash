@@ -313,6 +313,7 @@ class TieredScheduler(
         var lastFastMs = 0L
         var lastMediumMs = 0L
         var lastSlowMs = 0L
+        var lastSlowRetryMs = 0L
         var consecutiveTotalMisses = 0
         var consecutiveTimeouts = 0
 
@@ -340,6 +341,16 @@ class TieredScheduler(
             if (now - lastSlowMs >= slowIntervalMs) {
                 duePids.addAll(registry.pidsForTier(PollingTier.SLOW))
                 lastSlowMs = now
+                lastSlowRetryMs = now
+            } else if (now - lastSlowRetryMs >= SLOW_INITIAL_FILL_RETRY_MS) {
+                val snap = repository.snapshot.value
+                val unpopulatedSlow = registry.pidsForTier(PollingTier.SLOW).filter { pid ->
+                    pid.id !in snap.values && pid.id !in snap.arrays
+                }
+                if (unpopulatedSlow.isNotEmpty()) {
+                    duePids.addAll(unpopulatedSlow)
+                }
+                lastSlowRetryMs = now
             }
 
             val activeDuePids = duePids.filter { pid ->
@@ -479,5 +490,9 @@ class TieredScheduler(
             transport.disconnect()
         } catch (_: Exception) {
         }
+    }
+
+    companion object {
+        private const val SLOW_INITIAL_FILL_RETRY_MS = 5_000L
     }
 }

@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import com.elmdash.core.telemetry.ConnectionState
 import com.elmdash.core.telemetry.TelemetrySnapshot
 import com.elmdash.ui.engine.DashboardTheme
 import com.elmdash.ui.engine.DashboardWidget
@@ -52,6 +53,7 @@ class SparklineWidget(
     private val labelPaint = WidgetCardDrawer.labelPaint().apply { textAlign = Paint.Align.LEFT }
     private val metaPaint = WidgetCardDrawer.valuePaint().apply { textAlign = Paint.Align.RIGHT }
     private val axisPaint = WidgetCardDrawer.valuePaint().apply { textAlign = Paint.Align.LEFT }
+    private val emptyHintPaint = WidgetCardDrawer.labelPaint().apply { textAlign = Paint.Align.CENTER }
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val linePath = Path()
@@ -75,8 +77,20 @@ class SparklineWidget(
             state.getHistory(pid)
         }
 
+        val speedKmh = state.getValue("speed")
+        val cablePlugged = (state.getValue("charge_cable_state") ?: 0.0) >= 0.5
+        val isNotMoving = speedKmh == null || speedKmh < 1.5
+        val isChargingPower = !isArray && pid == "hv_power" && samples.isNotEmpty() &&
+            samples.last() < -0.8 && (cablePlugged || isNotMoving)
+        val isRegenPower = !isArray && pid == "hv_power" && samples.isNotEmpty() &&
+            !isChargingPower && samples.last() < -0.5
+
         metaPaint.textSize = headerSize * 1.05f
-        metaPaint.color = theme.textPrimary
+        metaPaint.color = when {
+            isChargingPower -> theme.accent
+            isRegenPower -> theme.regenGreen
+            else -> theme.textPrimary
+        }
         WidgetCardDrawer.applyStaleAlpha(metaPaint, state.isStale, theme)
         val metaText = if (samples.isEmpty()) {
             "--"
@@ -108,7 +122,24 @@ class SparklineWidget(
             canvas.drawLine(plotLeft, gy, plotRight, gy, gridPaint)
         }
 
-        if (samples.isEmpty()) return
+        if (samples.isEmpty()) {
+            if (isArray) {
+                val hint = if (state.connectionState == ConnectionState.LIVE) {
+                    "Lade 108 Zellen (ISO-TP)…"
+                } else {
+                    "Keine Zell-Daten"
+                }
+                emptyHintPaint.textSize = (headerSize * 0.95f).coerceIn(11f, 15f)
+                emptyHintPaint.color = theme.textSecondary
+                canvas.drawText(
+                    hint,
+                    (plotLeft + plotRight) * 0.5f,
+                    (plotTop + plotBottom) * 0.5f + emptyHintPaint.textSize * 0.35f,
+                    emptyHintPaint
+                )
+            }
+            return
+        }
 
         val dataMin = samples.min()
         val dataMax = samples.max()
@@ -124,9 +155,27 @@ class SparklineWidget(
         val yRange = (yMax - yMin).coerceAtLeast(1e-3)
 
         if (isArray) {
+            // Subtle Y-axis max/min labels on the left, with dedicated gutter so bars never overlap text
+            axisPaint.textSize = (headerSize * 0.78f).coerceIn(9f, 12f)
+            axisPaint.color = theme.textSecondary
+            val isVoltageArray = pid == "cell_voltages" || unit.equals("V", ignoreCase = true)
+            val yMaxLabel = if (isVoltageArray) String.format(Locale.US, "%.3f V", yMax) else String.format(Locale.US, "%.1f", yMax)
+            val yMinLabel = if (isVoltageArray) String.format(Locale.US, "%.3f V", yMin) else String.format(Locale.US, "%.1f", yMin)
+            canvas.drawText(yMaxLabel, plotLeft, plotTop + axisPaint.textSize, axisPaint)
+            canvas.drawText(yMinLabel, plotLeft, plotBottom - 2f, axisPaint)
+
+            val axisGutter = maxOf(axisPaint.measureText(yMaxLabel), axisPaint.measureText(yMinLabel)) + 6f
+            val barPlotLeft = (plotLeft + axisGutter).coerceAtMost(plotRight - 20f)
+            val barPlotW = (plotRight - barPlotLeft).coerceAtLeast(10f)
+
             val count = samples.size
-            val gap = if (count > 48) 1.5f else (plotW * 0.01f).coerceIn(2f, 5f)
-            val barW = ((plotW - gap * (count - 1)) / count).coerceAtLeast(1.5f)
+            val step = barPlotW / count.toFloat()
+            val gap = when {
+                step >= 4.5f -> 1.2f
+                step >= 2.5f -> 0.6f
+                else -> 0f
+            }
+            val barW = (step - gap).coerceAtLeast(0.8f)
             val radius = if (barW >= 6f) 3f else 1f
             var minIdx = 0
             var maxIdx = 0
@@ -135,9 +184,11 @@ class SparklineWidget(
                 if (samples[i] > samples[maxIdx]) maxIdx = i
             }
 
+            canvas.save()
+            canvas.clipRect(barPlotLeft, plotTop, plotRight, plotBottom)
             for (i in samples.indices) {
                 val frac = ((samples[i] - yMin) / yRange).toFloat().coerceIn(0.08f, 1f)
-                val x = plotLeft + i * (barW + gap)
+                val x = barPlotLeft + i * step
                 val top = plotBottom - frac * plotH
                 barPaint.color = when (i) {
                     minIdx -> theme.warningAmber
@@ -147,6 +198,7 @@ class SparklineWidget(
                 WidgetCardDrawer.applyStaleAlpha(barPaint, state.isStale, theme)
                 canvas.drawRoundRect(x, top, x + barW, plotBottom, radius, radius, barPaint)
             }
+            canvas.restore()
             return
         }
 
@@ -189,7 +241,11 @@ class SparklineWidget(
         fillPath.lineTo(plotRight, plotBottom)
         fillPath.close()
 
-        val baseColor = if (samples.last() < -0.5) theme.regenGreen else theme.accent
+        val baseColor = when {
+            isChargingPower -> theme.accent
+            samples.last() < -0.5 -> theme.regenGreen
+            else -> theme.accent
+        }
         fillPathPaint.shader = LinearGradient(
             0f, plotTop, 0f, plotBottom,
             Color.argb(if (state.isStale) 35 else 95, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor)),

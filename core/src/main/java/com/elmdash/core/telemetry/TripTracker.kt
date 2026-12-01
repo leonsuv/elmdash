@@ -225,7 +225,9 @@ class TripTracker(private val context: Context) {
 
                 val dKm = if (speedKmh != null && speedKmh > 0.5) speedKmh * (dtSec / 3600.0) else 0.0
                 val dMoving = if (speedKmh != null && speedKmh > 1.0) dtSec else 0.0
-                val isCharging = (speedKmh ?: 0.0) < 0.5 && (powerKw ?: 0.0) < -3.0
+                val cablePlugged = (values["charge_cable_state"] ?: 0.0) >= 0.5
+                val isNotMoving = speedKmh == null || speedKmh < 1.5
+                val isCharging = (powerKw ?: 0.0) < -0.8 && (cablePlugged || isNotMoving)
                 val dNetKwh = if (powerKw != null && !isCharging) powerKw * (dtSec / 3600.0) else 0.0
                 val dRegenKwh = if (powerKw != null && !isCharging && powerKw < 0.0) (-powerKw) * (dtSec / 3600.0) else 0.0
 

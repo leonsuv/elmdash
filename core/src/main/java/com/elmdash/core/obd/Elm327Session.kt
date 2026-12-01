@@ -92,8 +92,11 @@ class Elm327Session(
         if (activeTxHeader != normTx) {
             sendCommandLocked("ATSH$normTx", timeoutMs = 800L)
             // Stellantis e-CMP uses non-standard RX IDs (e.g. 6B4->694, 6A2->682),
-            // so ISO-TP multi-frame flow control must explicitly target the active TX header.
+            // so ISO-TP multi-frame flow control must explicitly target the active TX header
+            // and re-apply user-defined Flow Control data & mode in strict order.
             sendCommandLocked("ATFCSH$normTx", timeoutMs = 800L)
+            sendCommandLocked("ATFCSD300005", timeoutMs = 800L)
+            sendCommandLocked("ATFCSM1", timeoutMs = 800L)
             activeTxHeader = normTx
         }
         if (activeRxHeader != normRx) {
@@ -175,12 +178,14 @@ class Elm327Session(
             "ATE0",         // Echo off
             "ATL0",         // Linefeeds off
             "ATS0",         // Spaces off (max throughput)
+            "ATH0",         // Headers off (guaranteed even after Fast-Wake without ATZ)
             "ATSP6",        // ISO 15765-4 CAN (11-bit, 500 kbaud)
             "ATCAF1",       // CAN auto formatting on
             "ATCFC1",       // CAN flow control on (required for ISO-TP multi-frame)
-            "ATFCSD300000", // Flow Control Data: CTS, BS=0, STmin=0 (e-CMP non-standard RX IDs)
+            "ATFCSH6B4",    // Flow Control Header (must precede ATFCSM1 on ELM327 v2.3)
+            "ATFCSD300005", // Flow Control Data: CTS, BS=0, STmin=5ms (avoids BLE BUFFER FULL on 32-frame ISO-TP bursts)
             "ATFCSM1",      // Flow Control Mode: user-defined header & data
-            "ATAT2",        // Aggressive adaptive timing (auto-shortens wait on fast replies)
+            "ATAT1",        // Standard adaptive timing (reliable for multi-frame & slower e-CMP ECUs)
             "ATST32"        // 200ms max timeout (safe for slower e-CMP ECUs & multi-frame; fast replies return immediately via expectedFrames)
         )
     }

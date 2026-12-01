@@ -118,6 +118,11 @@ object IsoTpAssembler {
         }
 
         val allBytes = hexToBytes(fullHex)
+        if (declaredLength != null && allBytes.size < declaredLength) {
+            return IsoTpResult.Error(
+                "Incomplete ELM multi-frame payload: expected $declaredLength bytes, got ${allBytes.size}"
+            )
+        }
         val finalBytes = if (declaredLength != null && declaredLength in 1..allBytes.size) {
             allBytes.copyOfRange(0, declaredLength)
         } else {

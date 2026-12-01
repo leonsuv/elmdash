@@ -60,8 +60,16 @@ class Elm327SessionTest {
         assertEquals("ELM327 v2.3", version)
         assertTrue(session.isInitialized)
         assertFalse("ATZ must not be sent when Fast-Wake succeeds", transport.sentCommands.contains("ATZ"))
+        assertTrue(transport.sentCommands.contains("ATH0"))
         assertTrue(transport.sentCommands.contains("ATSP6"))
         assertTrue(transport.sentCommands.contains("ATCFC1"))
+        val fcshIdx = transport.sentCommands.indexOf("ATFCSH6B4")
+        val fcsdIdx = transport.sentCommands.indexOf("ATFCSD300005")
+        val fcsmIdx = transport.sentCommands.indexOf("ATFCSM1")
+        assertTrue("ATFCSH6B4 must be sent during init", fcshIdx >= 0)
+        assertTrue("ATFCSD300005 must follow ATFCSH6B4", fcsdIdx > fcshIdx)
+        assertTrue("ATFCSM1 must follow ATFCSD300005", fcsmIdx > fcsdIdx)
+        assertTrue("ATAT1 must be sent during init", transport.sentCommands.contains("ATAT1"))
     }
 
     @Test
@@ -93,7 +101,10 @@ class Elm327SessionTest {
         session.selectEcu("6A2", "682")
 
         assertEquals(
-            listOf("ATSH6B4", "ATFCSH6B4", "ATCRA694", "ATSH6A2", "ATFCSH6A2", "ATCRA682"),
+            listOf(
+                "ATSH6B4", "ATFCSH6B4", "ATFCSD300005", "ATFCSM1", "ATCRA694",
+                "ATSH6A2", "ATFCSH6A2", "ATFCSD300005", "ATFCSM1", "ATCRA682"
+            ),
             transport.sentCommands
         )
     }
