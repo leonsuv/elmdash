@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.Surface
 import com.elmdash.core.telemetry.ConnectionState
 import com.elmdash.core.telemetry.TelemetrySnapshot
+import com.elmdash.core.telemetry.TripTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +100,10 @@ class SurfaceRenderer(
     private val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         textAlign = Paint.Align.LEFT
+    }
+    private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pillRect = RectF()
@@ -318,7 +323,7 @@ class SurfaceRenderer(
     ) {
         val full = Rect(0, 0, width, height)
         val density = (dpi.takeIf { it > 0 } ?: 160) / 160f
-        val topBarPx = ((HEADER_TOP_MARGIN_DP + HEADER_HEIGHT_DP + HEADER_BOTTOM_GAP_DP) * density).toInt()
+        val topBarPx = (PREVIEW_TOP_BAR_DP * density).toInt()
         val previewStable = Rect(0, topBarPx, width, height)
         renderScene(
             canvas = canvas,
@@ -328,7 +333,35 @@ class SurfaceRenderer(
             visible = full,
             stable = previewStable,
             snapshot = snapshot,
-            isDark = isDark
+            isDark = isDark,
+            hasHostActionOverlay = false
+        )
+    }
+
+    /**
+     * Renders an Android Auto car surface frame with explicit host visible/stable areas.
+     */
+    fun renderCarFrame(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        dpi: Int,
+        visible: Rect,
+        stable: Rect,
+        snapshot: TelemetrySnapshot,
+        isDark: Boolean,
+        hasHostActionOverlay: Boolean = true
+    ) {
+        renderScene(
+            canvas = canvas,
+            width = width,
+            height = height,
+            dpi = dpi,
+            visible = visible,
+            stable = stable,
+            snapshot = snapshot,
+            isDark = isDark,
+            hasHostActionOverlay = hasHostActionOverlay
         )
     }
 
@@ -355,7 +388,8 @@ class SurfaceRenderer(
                     visible = visibleArea,
                     stable = stableArea,
                     snapshot = snapshot,
-                    isDark = isDark
+                    isDark = isDark,
+                    hasHostActionOverlay = true
                 )
             } finally {
                 try {
@@ -375,7 +409,8 @@ class SurfaceRenderer(
         visible: Rect,
         stable: Rect,
         snapshot: TelemetrySnapshot,
-        isDark: Boolean
+        isDark: Boolean,
+        hasHostActionOverlay: Boolean
     ) {
         val theme = DashboardTheme.forDarkMode(isDark)
         val density = (dpi.takeIf { it > 0 } ?: 160) / 160f
@@ -383,42 +418,65 @@ class SurfaceRenderer(
         bgPaint.color = theme.background
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
-        val outerRect = when {
-            visible.width() > 0 && visible.height() > 0 -> visible
+        val baseRect = when {
             stable.width() > 0 && stable.height() > 0 -> stable
+            visible.width() > 0 && visible.height() > 0 -> visible
             else -> Rect(0, 0, width, height)
         }
+        val minEdgePx = (MIN_EDGE_MARGIN_DP * density).toInt()
+        val applyHorizontalFloor = width >= minEdgePx * 4
+        val applyVerticalFloor = height >= minEdgePx * 4
+        val safeLeft = if (applyHorizontalFloor) maxOf(baseRect.left, minEdgePx) else baseRect.left
+        val safeRight = (if (applyHorizontalFloor) minOf(baseRect.right, width - minEdgePx) else baseRect.right)
+            .coerceAtLeast(safeLeft + 1)
+        val safeBottom = (if (applyVerticalFloor) minOf(baseRect.bottom, height - minEdgePx) else baseRect.bottom)
+            .coerceAtLeast(1)
 
-        // Keep top header strip compact and aligned with Android Auto's top-right ActionStrip icon,
-        // reclaiming full visible width & height while never colliding with the top-right button.
-        val headerTop = outerRect.top + HEADER_TOP_MARGIN_DP * density
-        val headerHeight = HEADER_HEIGHT_DP * density
+        val rawTopInset = when {
+            stable.height() > 0 && stable.top > 0 -> stable.top.toFloat()
+            visible.height() > 0 && visible.top > 0 -> visible.top.toFloat()
+            else -> 0f
+        }
+        val headerTop: Float
+        val headerHeight: Float
+        val gridTop: Float
+        if (rawTopInset >= MIN_TOP_INSET_FOR_INLINE_HEADER_DP * density) {
+            headerTop = 0f
+            headerHeight = rawTopInset.coerceAtMost(MAX_INLINE_HEADER_HEIGHT_DP * density)
+            gridTop = maxOf(headerHeight, rawTopInset)
+        } else {
+            headerTop = rawTopInset
+            headerHeight = FALLBACK_HEADER_HEIGHT_DP * density
+            gridTop = headerTop + headerHeight
+        }
+
+        val gridContainer = Rect(
+            safeLeft,
+            gridTop.toInt(),
+            safeRight,
+            maxOf(safeBottom, gridTop.toInt() + 1)
+        )
+        val gridArea = gridEngine.computeGridArea(gridContainer, density, statusHeaderDp = 0f)
+        lastGridArea = RectF(gridArea)
+
+        val headerMaxRight = if (hasHostActionOverlay) {
+            minOf(gridArea.right, width - ACTION_STRIP_CLEARANCE_DP * density)
+        } else {
+            gridArea.right
+        }.coerceAtLeast(gridArea.left + 1f)
 
         drawTopHeaderStrip(
             canvas = canvas,
-            left = outerRect.left.toFloat() + 6f * density,
+            left = gridArea.left,
             top = headerTop,
             height = headerHeight,
-            maxRight = outerRect.right.toFloat() - ACTION_STRIP_CLEARANCE_DP * density,
+            maxRight = headerMaxRight,
             density = density,
             snapshot = snapshot,
             theme = theme
         )
 
         val page = pages.getOrNull(activePageIndex) ?: return
-
-        val gridTop = maxOf(
-            headerTop + headerHeight + HEADER_BOTTOM_GAP_DP * density,
-            if (stable.height() > 0) minOf(stable.top.toFloat(), outerRect.top + 68f * density) else 0f
-        )
-        val gridContainer = Rect(
-            outerRect.left,
-            gridTop.toInt(),
-            outerRect.right,
-            outerRect.bottom
-        )
-        val gridArea = gridEngine.computeGridArea(gridContainer, density, statusHeaderDp = 0f)
-        lastGridArea = RectF(gridArea)
         val gutterPx = GUTTER_DP * density
 
         if (endlessScrollMode && pages.size > 1) {
@@ -505,7 +563,7 @@ class SurfaceRenderer(
         val pillH = (34f * density).coerceAtMost(height - 6f * density).coerceAtLeast(24f * density)
         val pillGap = 8f * density
 
-        // Compute status pill metrics first so tab placement reserves its exact width
+        // Compute right-aligned status capsule metrics first so tab placement reserves its exact width
         val (statusColor, statusLabel) = when (snapshot.connectionState) {
             ConnectionState.LIVE -> theme.regenGreen to String.format(Locale.US, "LIVE %.0f Hz", snapshot.pollRateHz)
             ConnectionState.CONNECTING -> theme.accent to "CONNECTING"
@@ -514,14 +572,19 @@ class SurfaceRenderer(
             ConnectionState.DISCONNECTED -> theme.textSecondary to "OFFLINE"
         }
         statusPaint.textSize = 12.5f * density
-        val statusBlockW = 20f * density + statusPaint.measureText(statusLabel)
+        val dotRadius = 4f * density
+        val statusPadLeft = 11f * density
+        val statusDotGap = 7f * density
+        val statusPadRight = 12f * density
+        val statusPillW = statusPadLeft + dotRadius * 2f + statusDotGap + statusPaint.measureText(statusLabel) + statusPadRight
+        val statusPillLeft = maxRight - statusPillW
 
         val newTabHits = ArrayList<Pair<Int, RectF>>(pages.size)
         pages.forEachIndexed { idx, page ->
             val label = page.title.uppercase(Locale.US)
             val textW = tabTextPaint.measureText(label)
             val pillW = textW + 26f * density
-            if (cursorX + pillW + pillGap > maxRight - statusBlockW) return@forEachIndexed
+            if (cursorX + pillW > statusPillLeft - pillGap) return@forEachIndexed
 
             pillRect.set(cursorX, cy - pillH / 2f, cursorX + pillW, cy + pillH / 2f)
             newTabHits.add(idx to RectF(pillRect))
@@ -539,29 +602,97 @@ class SurfaceRenderer(
             canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillBorderPaint)
 
             tabTextPaint.color = if (isActive) theme.accent else theme.textSecondary
-            canvas.drawText(label, pillRect.centerX(), cy + tabTextPaint.textSize * 0.35f, tabTextPaint)
+            canvas.drawText(label, pillRect.centerX(), tabTextPaint.centeredBaseline(cy), tabTextPaint)
 
             cursorX += pillW + pillGap
         }
         tabHitRects = newTabHits
 
-        // Compact live connection pill right next to the tab pills
-        cursorX += 6f * density
-        statusPaint.color = statusColor
-        dotPaint.color = statusColor
-        if (cursorX + statusBlockW - 6f * density <= maxRight) {
-            canvas.drawCircle(cursorX + 4.5f * density, cy, 4.5f * density, dotPaint)
-            canvas.drawText(statusLabel, cursorX + 14f * density, cy + statusPaint.textSize * 0.35f, statusPaint)
+        // Compact right-aligned quick-HUD summary capsule just left of the status capsule when space permits
+        val hudSummary = buildQuickHudSummary(snapshot)
+        if (hudSummary.isNotEmpty() && statusPillLeft >= left) {
+            hudTextPaint.textSize = 12.5f * density
+            val hudPillW = hudTextPaint.measureText(hudSummary) + 22f * density
+            if (statusPillLeft - cursorX > hudPillW + 16f * density) {
+                val hudRight = statusPillLeft - pillGap
+                val hudLeft = hudRight - hudPillW
+                pillRect.set(hudLeft, cy - pillH / 2f, hudRight, cy + pillH / 2f)
+
+                pillBgPaint.color = theme.cardBackground
+                canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillBgPaint)
+
+                pillBorderPaint.color = theme.cardBorder
+                pillBorderPaint.strokeWidth = 1.4f * density
+                canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillBorderPaint)
+
+                hudTextPaint.color = theme.textPrimary
+                hudTextPaint.alpha = if (snapshot.isStale) theme.staleAlpha else 255
+                canvas.drawText(hudSummary, pillRect.centerX(), hudTextPaint.centeredBaseline(cy), hudTextPaint)
+            }
+        }
+
+        // Right-aligned live connection status capsule ending at maxRight
+        if (statusPillLeft >= left) {
+            pillRect.set(statusPillLeft, cy - pillH / 2f, maxRight, cy + pillH / 2f)
+            val sr = Color.red(statusColor)
+            val sg = Color.green(statusColor)
+            val sb = Color.blue(statusColor)
+
+            pillBgPaint.color = Color.argb(if (theme.isDark) 36 else 24, sr, sg, sb)
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillBgPaint)
+
+            pillBorderPaint.color = Color.argb(if (theme.isDark) 120 else 95, sr, sg, sb)
+            pillBorderPaint.strokeWidth = 1.4f * density
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillBorderPaint)
+
+            dotPaint.color = statusColor
+            canvas.drawCircle(statusPillLeft + statusPadLeft + dotRadius, cy, dotRadius, dotPaint)
+
+            statusPaint.color = statusColor
+            val statusTextX = statusPillLeft + statusPadLeft + dotRadius * 2f + statusDotGap
+            canvas.drawText(statusLabel, statusTextX, statusPaint.centeredBaseline(cy), statusPaint)
         }
     }
+
+    private fun buildQuickHudSummary(snapshot: TelemetrySnapshot): String {
+        val parts = ArrayList<String>(3)
+        val soc = snapshot.getValue("soc") ?: snapshot.getValue("soc_raw")
+        if (soc != null) {
+            parts.add(String.format(Locale.US, "%.0f%%", soc))
+        }
+
+        val hvPower = snapshot.getValue(TripTracker.PID_HV_POWER)
+        val speedKmh = snapshot.getValue("speed")
+        val cablePlugged = (snapshot.getValue("charge_cable_state") ?: 0.0) >= 0.5
+        val isNotMoving = speedKmh == null || speedKmh < 1.5
+        if (hvPower != null && hvPower < -0.8 && (cablePlugged || isNotMoving)) {
+            parts.add(String.format(Locale.US, "%.1f kW", -hvPower))
+        } else {
+            val estRange = snapshot.getValue(TripTracker.PID_EST_RANGE)
+            if (estRange != null) {
+                parts.add(String.format(Locale.US, "%.0f km", estRange))
+            }
+        }
+
+        val batteryTemp = snapshot.getValue("battery_temp")
+        if (batteryTemp != null) {
+            parts.add(String.format(Locale.US, "%.0f °C", batteryTemp))
+        }
+        return parts.joinToString(" · ")
+    }
+
+    private fun Paint.centeredBaseline(cy: Float): Float =
+        cy - (fontMetrics.ascent + fontMetrics.descent) * 0.5f
 
     companion object {
         private const val TAG = "SurfaceRenderer"
         private const val FRAME_INTERVAL_MS = 16L
         private const val GUTTER_DP = 6f
-        private const val HEADER_TOP_MARGIN_DP = 3f
-        private const val HEADER_HEIGHT_DP = 44f
-        private const val HEADER_BOTTOM_GAP_DP = 3f
-        private const val ACTION_STRIP_CLEARANCE_DP = 76f
+        private const val MIN_EDGE_MARGIN_DP = 8f
+        private const val PREVIEW_TOP_BAR_DP = 48f
+        private const val MIN_TOP_INSET_FOR_INLINE_HEADER_DP = 36f
+        private const val MAX_INLINE_HEADER_HEIGHT_DP = 96f
+        private const val FALLBACK_HEADER_HEIGHT_DP = 52f
+        private const val ACTION_STRIP_CLEARANCE_DP = 80f
     }
 }

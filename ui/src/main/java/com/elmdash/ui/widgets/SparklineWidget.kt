@@ -96,11 +96,11 @@ class SparklineWidget(
             "--"
         } else if (isArray) {
             when (pid) {
-                "cell_soh" -> String.format(Locale.US, "%d cells • Min %.1f%%", samples.size, samples.min())
+                "cell_soh" -> String.format(Locale.US, "%d Zellen • Min %.1f%%", samples.size, samples.min())
                 "temp_probes" -> String.format(Locale.US, "%d Fühler • %.0f–%.0f °C", samples.size, samples.min(), samples.max())
                 else -> {
                     val spreadMv = (samples.max() - samples.min()) * 1000.0
-                    String.format(Locale.US, "%d cells • Δ%.0f mV", samples.size, spreadMv)
+                    String.format(Locale.US, "%d Zellen • Δ%.0f mV", samples.size, spreadMv)
                 }
             }
         } else {
@@ -112,17 +112,15 @@ class SparklineWidget(
         val plotBottom = bounds.bottom - padY
         val plotLeft = bounds.left + padX
         val plotRight = bounds.right - padX
-        val plotW = (plotRight - plotLeft).coerceAtLeast(10f)
         val plotH = (plotBottom - plotTop).coerceAtLeast(10f)
 
-        // Subtle horizontal reference gridlines
         gridPaint.color = theme.gridLineColor
-        for (i in 1..2) {
-            val gy = plotTop + plotH * (i / 3f)
-            canvas.drawLine(plotLeft, gy, plotRight, gy, gridPaint)
-        }
 
         if (samples.isEmpty()) {
+            for (i in 1..2) {
+                val gy = plotTop + plotH * (i / 3f)
+                canvas.drawLine(plotLeft, gy, plotRight, gy, gridPaint)
+            }
             if (isArray) {
                 val hint = if (state.connectionState == ConnectionState.LIVE) {
                     "Lade 108 Zellen (ISO-TP)…"
@@ -143,30 +141,30 @@ class SparklineWidget(
 
         val dataMin = samples.min()
         val dataMax = samples.max()
-        val autoPad = ((dataMax - dataMin) * 0.12).coerceAtLeast(if (isArray) 0.015 else 1.0)
-        val yMin = when {
-            isArray || autoScale -> dataMin - autoPad
-            else -> minOf(minHint, dataMin)
-        }
-        val yMax = when {
-            isArray || autoScale -> dataMax + autoPad
-            else -> maxOf(maxHint, dataMax)
-        }
-        val yRange = (yMax - yMin).coerceAtLeast(1e-3)
 
         if (isArray) {
-            // Subtle Y-axis max/min labels on the left, with dedicated gutter so bars never overlap text
+            val isVoltageArray = pid == "cell_voltages" || unit.equals("V", ignoreCase = true)
+            val spread = (dataMax - dataMin).coerceAtLeast(if (isVoltageArray) 0.002 else 0.2)
+            val yMin = dataMin - (spread * 0.22).coerceAtLeast(if (isVoltageArray) 0.003 else 0.3)
+            val yMax = dataMax + (spread * 0.06).coerceAtLeast(if (isVoltageArray) 0.001 else 0.1)
+            val yRange = (yMax - yMin).coerceAtLeast(1e-4)
+
+            // Actual min/max Y-axis labels on the left matching ZELLE MIN / ZELLE MAX, with dedicated gutter
             axisPaint.textSize = (headerSize * 0.78f).coerceIn(9f, 12f)
             axisPaint.color = theme.textSecondary
-            val isVoltageArray = pid == "cell_voltages" || unit.equals("V", ignoreCase = true)
-            val yMaxLabel = if (isVoltageArray) String.format(Locale.US, "%.3f V", yMax) else String.format(Locale.US, "%.1f", yMax)
-            val yMinLabel = if (isVoltageArray) String.format(Locale.US, "%.3f V", yMin) else String.format(Locale.US, "%.1f", yMin)
+            val yMaxLabel = if (isVoltageArray) String.format(Locale.US, "%.3f V", dataMax) else String.format(Locale.US, "%.1f", dataMax)
+            val yMinLabel = if (isVoltageArray) String.format(Locale.US, "%.3f V", dataMin) else String.format(Locale.US, "%.1f", dataMin)
             canvas.drawText(yMaxLabel, plotLeft, plotTop + axisPaint.textSize, axisPaint)
             canvas.drawText(yMinLabel, plotLeft, plotBottom - 2f, axisPaint)
 
             val axisGutter = maxOf(axisPaint.measureText(yMaxLabel), axisPaint.measureText(yMinLabel)) + 6f
             val barPlotLeft = (plotLeft + axisGutter).coerceAtMost(plotRight - 20f)
             val barPlotW = (plotRight - barPlotLeft).coerceAtLeast(10f)
+
+            for (i in 1..2) {
+                val gy = plotTop + plotH * (i / 3f)
+                canvas.drawLine(barPlotLeft, gy, plotRight, gy, gridPaint)
+            }
 
             val count = samples.size
             val step = barPlotW / count.toFloat()
@@ -202,28 +200,60 @@ class SparklineWidget(
             return
         }
 
-        if (yMin < 0.0 && yMax > 0.0) {
-            val zeroY = plotBottom - ((0.0 - yMin) / yRange).toFloat() * plotH
-            zeroLinePaint.color = theme.cardBorder
-            canvas.drawLine(plotLeft, zeroY, plotRight, zeroY, zeroLinePaint)
-        }
+        val autoPad = ((dataMax - dataMin) * 0.12).coerceAtLeast(1.0)
+        val yMin = if (autoScale) dataMin - autoPad else minOf(minHint, dataMin)
+        val yMax = if (autoScale) dataMax + autoPad else maxOf(maxHint, dataMax)
+        val yRange = (yMax - yMin).coerceAtLeast(1e-3)
+        val isBipolar = yMin < 0.0 && yMax > 0.0
 
-        // Min/Max subtle axis labels on left
+        // Dedicated left Y-axis gutter and right endpoint-dot clearance
         axisPaint.textSize = (headerSize * 0.78f).coerceIn(9f, 12f)
         axisPaint.color = theme.textSecondary
-        canvas.drawText(String.format(Locale.US, "%.0f", yMax), plotLeft + 2f, plotTop + axisPaint.textSize, axisPaint)
-        canvas.drawText(String.format(Locale.US, "%.0f", yMin), plotLeft + 2f, plotBottom - 2f, axisPaint)
+        val yMaxLabel = String.format(Locale.US, "%.0f", yMax)
+        val yMinLabel = String.format(Locale.US, "%.0f", yMin)
+        val zeroLabelW = if (isBipolar) axisPaint.measureText("0") else 0f
+        val axisGutter = maxOf(
+            axisPaint.measureText(yMaxLabel),
+            axisPaint.measureText(yMinLabel),
+            zeroLabelW
+        ) + 8f
+        val chartLeft = (plotLeft + axisGutter).coerceAtMost(plotRight - 20f)
+        val chartRight = (plotRight - 5f).coerceAtLeast(chartLeft + 10f)
+        val chartW = (chartRight - chartLeft).coerceAtLeast(10f)
+
+        for (i in 1..2) {
+            val gy = plotTop + plotH * (i / 3f)
+            canvas.drawLine(chartLeft, gy, chartRight, gy, gridPaint)
+        }
+
+        canvas.drawText(yMaxLabel, plotLeft, plotTop + axisPaint.textSize, axisPaint)
+        canvas.drawText(yMinLabel, plotLeft, plotBottom - 2f, axisPaint)
+
+        if (isBipolar) {
+            val zeroY = plotBottom - ((0.0 - yMin) / yRange).toFloat() * plotH
+            zeroLinePaint.color = theme.cardBorder
+            canvas.drawLine(chartLeft, zeroY, chartRight, zeroY, zeroLinePaint)
+
+            val topLabelCenterY = plotTop + axisPaint.textSize * 0.5f
+            val bottomLabelCenterY = plotBottom - 2f - axisPaint.textSize * 0.4f
+            val minClearance = axisPaint.textSize * 1.2f
+            if (zeroY - topLabelCenterY >= minClearance && bottomLabelCenterY - zeroY >= minClearance) {
+                val zeroFm = axisPaint.fontMetrics
+                val zeroTextY = zeroY - (zeroFm.ascent + zeroFm.descent) * 0.5f
+                canvas.drawText("0", plotLeft, zeroTextY, axisPaint)
+            }
+        }
 
         if (samples.size < 2) return
 
         linePath.reset()
         fillPath.reset()
 
-        val stepX = plotW / (samples.size - 1).coerceAtLeast(1)
-        var lastX = plotLeft
+        val stepX = chartW / (samples.size - 1).coerceAtLeast(1)
+        var lastX = chartLeft
         var lastY = plotBottom
         for (i in samples.indices) {
-            val x = plotLeft + i * stepX
+            val x = chartLeft + i * stepX
             val frac = ((samples[i] - yMin) / yRange).toFloat().coerceIn(0f, 1f)
             val y = plotBottom - frac * plotH
             if (i == 0) {
@@ -238,7 +268,7 @@ class SparklineWidget(
             lastX = x
             lastY = y
         }
-        fillPath.lineTo(plotRight, plotBottom)
+        fillPath.lineTo(lastX, plotBottom)
         fillPath.close()
 
         val baseColor = when {

@@ -26,6 +26,10 @@ class BatteryBarWidget(
     private val labelPaint = WidgetCardDrawer.labelPaint().apply { textAlign = Paint.Align.LEFT }
     private val socPaint = WidgetCardDrawer.valuePaint().apply { textAlign = Paint.Align.LEFT }
     private val tempPillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tempPillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f
+    }
     private val tempPaint = WidgetCardDrawer.valuePaint().apply { textAlign = Paint.Align.CENTER }
     private val barTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -68,24 +72,50 @@ class BatteryBarWidget(
         )
         canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, tempPillPaint)
 
+        tempPillBorderPaint.color = Color.argb(
+            if (theme.isDark) 110 else 85,
+            Color.red(tempColor),
+            Color.green(tempColor),
+            Color.blue(tempColor)
+        )
+        canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, tempPillBorderPaint)
+
         tempPaint.color = tempColor
         WidgetCardDrawer.applyStaleAlpha(tempPaint, state.isStale, theme)
-        canvas.drawText(tempText, pillRect.centerX(), pillRect.centerY() + tempPaint.textSize * 0.35f, tempPaint)
+        val tempFm = tempPaint.fontMetrics
+        val tempTextY = pillRect.centerY() - (tempFm.ascent + tempFm.descent) * 0.5f
+        canvas.drawText(tempText, pillRect.centerX(), tempTextY, tempPaint)
 
-        // SoC big readout
-        socPaint.textSize = (bounds.height() * 0.34f).coerceIn(18f, 44f)
-        socPaint.color = theme.textPrimary
-        WidgetCardDrawer.applyStaleAlpha(socPaint, state.isStale, theme)
-        val socText = soc?.let { String.format(Locale.US, "%.1f%%", it) } ?: "--%"
-        canvas.drawText(socText, bounds.left + padX, bounds.centerY() + socPaint.textSize * 0.22f, socPaint)
+        val headerBottom = bounds.top + padY + headerSize
 
-        // Segmented SoC bar
+        // Segmented SoC bar geometry
         val barHeight = (bounds.height() * 0.21f).coerceIn(12f, 24f)
         val barBottom = bounds.bottom - padY
         val barTop = barBottom - barHeight
         val barLeft = bounds.left + padX
         val barRight = bounds.right - padX
         val barRect = RectF(barLeft, barTop, barRight, barBottom)
+
+        // SoC big readout optically centered inside [headerBottom, barTop]
+        val availSocH = (barTop - headerBottom).coerceAtLeast(12f)
+        socPaint.textSize = minOf((bounds.height() * 0.34f).coerceIn(16f, 44f), availSocH * 0.78f)
+        val initSocFm = socPaint.fontMetrics
+        val socGlyphH = (initSocFm.descent - initSocFm.ascent).coerceAtLeast(1f)
+        if (socGlyphH > availSocH * 0.82f) {
+            socPaint.textSize *= (availSocH * 0.82f / socGlyphH)
+        }
+        val socText = soc?.let { String.format(Locale.US, "%.1f%%", it) } ?: "--%"
+        val maxSocW = (bounds.width() - padX * 2f).coerceAtLeast(24f)
+        val measuredSocW = socPaint.measureText(socText)
+        if (measuredSocW > maxSocW) {
+            socPaint.textSize *= (maxSocW / measuredSocW)
+        }
+        socPaint.color = theme.textPrimary
+        WidgetCardDrawer.applyStaleAlpha(socPaint, state.isStale, theme)
+        val socFm = socPaint.fontMetrics
+        val socMidY = (headerBottom + barTop) * 0.5f
+        val socTextY = socMidY - (socFm.ascent + socFm.descent) * 0.5f
+        canvas.drawText(socText, bounds.left + padX, socTextY, socPaint)
 
         barTrackPaint.color = theme.trackColor
         canvas.drawRoundRect(barRect, barHeight / 2f, barHeight / 2f, barTrackPaint)

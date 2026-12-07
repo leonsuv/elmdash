@@ -114,17 +114,28 @@ class BigNumberWidget(
             else -> theme.textPrimary
         }
 
-        val targetSize = (bounds.height() * 0.45f).coerceIn(18f, 62f)
+        val headerBottom = bounds.top + padY + labelSize
+        val bodyBottom = bounds.bottom - padY * 0.55f
+        val maxHeight = ((bodyBottom - headerBottom) * 0.82f).coerceAtLeast(12f)
+
+        val targetSize = minOf((bounds.height() * 0.45f).coerceIn(18f, 62f), maxHeight)
         valuePaint.textSize = targetSize
+        val initFm = valuePaint.fontMetrics
+        val glyphH = (initFm.descent - initFm.ascent).coerceAtLeast(1f)
+        if (glyphH > maxHeight) {
+            valuePaint.textSize *= (maxHeight / glyphH)
+        }
         val availableWidth = (bounds.width() - padX * 2f - 8f).coerceAtLeast(24f)
         val measured = valuePaint.measureText(formatted)
         if (measured > availableWidth) {
-            valuePaint.textSize = targetSize * (availableWidth / measured)
+            valuePaint.textSize *= (availableWidth / measured)
         }
         valuePaint.color = valueColor
         WidgetCardDrawer.applyStaleAlpha(valuePaint, state.isStale, theme)
 
-        val textY = bounds.centerY() + valuePaint.textSize * 0.42f
+        val fm = valuePaint.fontMetrics
+        val midY = (headerBottom + bodyBottom) * 0.5f
+        val textY = midY - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(formatted, bounds.centerX() + 2f, textY, valuePaint)
     }
 }

@@ -142,6 +142,8 @@ class ArcGaugeWidget(
         scaleTextPaint.textSize = (outerRadius * 0.125f).coerceIn(9f, 14f)
         scaleTextPaint.color = theme.textSecondary
 
+        val labelRadius = outerRadius - strokeWidth * 1.48f
+
         for (i in 0..tickCount) {
             val frac = i.toFloat() / tickCount
             val angleDeg = START_ANGLE + frac * SWEEP_ANGLE
@@ -161,7 +163,6 @@ class ArcGaugeWidget(
             )
 
             if (isMajor) {
-                val labelRadius = outerRadius - strokeWidth * 1.48f
                 val tickVal = (effMin + frac * range).roundToInt()
                 val tx = cx + (cos(angleRad) * labelRadius).toFloat()
                 val ty = cy + (sin(angleRad) * labelRadius).toFloat() + scaleTextPaint.textSize * 0.35f
@@ -236,28 +237,7 @@ class ArcGaugeWidget(
             )
         }
 
-        // Center digital readout
-        val formatted = rawValue?.let {
-            val pattern = if (isBipolar) "%+.${decimals}f" else "%.${decimals}f"
-            String.format(Locale.US, pattern, it)
-        } ?: "--"
-
-        val baseValSize = (outerRadius * 0.48f).coerceIn(22f, 54f)
-        valuePaint.textSize = baseValSize
-        val maxTextW = outerRadius * 1.25f
-        val measured = valuePaint.measureText(formatted)
-        if (measured > maxTextW) {
-            valuePaint.textSize = baseValSize * (maxTextW / measured)
-        }
-        valuePaint.color = if (rawValue == null) theme.textSecondary else theme.textPrimary
-        WidgetCardDrawer.applyStaleAlpha(valuePaint, state.isStale, theme)
-        canvas.drawText(formatted, cx, cy + valuePaint.textSize * 0.16f, valuePaint)
-
-        unitPaint.textSize = (outerRadius * 0.18f).coerceIn(11f, 20f)
-        unitPaint.color = theme.textSecondary
-        canvas.drawText(unit, cx, cy + valuePaint.textSize * 0.16f + unitPaint.textSize * 1.45f, unitPaint)
-
-        // Bottom mode pill (REKU / ECO / POWER / LADEN)
+        // Bottom mode pill geometry computed first so readout + unit stay cleanly spaced above pillRect.top
         val modeText = when {
             rawValue == null -> "STANDBY"
             pid == "charge_power" && rawValue > 0.2 -> "LADEN"
@@ -271,20 +251,58 @@ class ArcGaugeWidget(
         pillTextPaint.textSize = (outerRadius * 0.135f).coerceIn(10f, 15f)
         val pillW = (pillTextPaint.measureText(modeText) + 22f).coerceAtMost(bounds.width() * 0.72f)
         val pillH = pillTextPaint.textSize * 1.85f
-        val pillTop = (bounds.bottom - pad - pillH).coerceAtLeast(cy + outerRadius * 0.56f)
+        val maxPillTop = bounds.bottom - pad * 0.6f - pillH
+        val pillTop = (bounds.bottom - pad - pillH).coerceAtLeast(cy + outerRadius * 0.52f).coerceAtMost(maxPillTop)
+        val drawModePill = pillTop > cy + outerRadius * 0.28f
         pillRect.set(cx - pillW / 2f, pillTop, cx + pillW / 2f, pillTop + pillH)
 
-        pillBgPaint.color = Color.argb(
-            if (theme.isDark) 42 else 28,
-            Color.red(activeColor),
-            Color.green(activeColor),
-            Color.blue(activeColor)
-        )
-        canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillBgPaint)
+        // Center digital readout shifted slightly into the open lower bowl, clear of inner tick labels
+        val formatted = rawValue?.let {
+            val pattern = if (isBipolar) "%+.${decimals}f" else "%.${decimals}f"
+            String.format(Locale.US, pattern, it)
+        } ?: "--"
 
-        pillTextPaint.color = activeColor
-        WidgetCardDrawer.applyStaleAlpha(pillTextPaint, state.isStale, theme)
-        canvas.drawText(modeText, cx, pillRect.centerY() + pillTextPaint.textSize * 0.34f, pillTextPaint)
+        val baseValSize = (outerRadius * 0.48f).coerceIn(22f, 54f)
+        valuePaint.textSize = baseValSize
+        val maxTextW = ((labelRadius - scaleTextPaint.textSize * 1.15f) * 1.82f).coerceAtLeast(outerRadius * 0.85f)
+        val measured = valuePaint.measureText(formatted)
+        if (measured > maxTextW) {
+            valuePaint.textSize = baseValSize * (maxTextW / measured)
+        }
+        valuePaint.color = if (rawValue == null) theme.textSecondary else theme.textPrimary
+        WidgetCardDrawer.applyStaleAlpha(valuePaint, state.isStale, theme)
+
+        unitPaint.textSize = (outerRadius * 0.18f).coerceIn(11f, 20f)
+        unitPaint.color = theme.textSecondary
+
+        var valueY = cy + valuePaint.textSize * 0.22f
+        var unitY = valueY + unitPaint.textSize * 1.38f
+        if (drawModePill) {
+            val maxUnitBaseline = pillRect.top - unitPaint.fontMetrics.descent - 6f
+            if (unitY > maxUnitBaseline) {
+                val shiftUp = unitY - maxUnitBaseline
+                unitY -= shiftUp
+                valueY = (valueY - shiftUp * 0.65f).coerceAtLeast(cy + valuePaint.textSize * 0.08f)
+            }
+        }
+        canvas.drawText(formatted, cx, valueY, valuePaint)
+        canvas.drawText(unit, cx, unitY, unitPaint)
+
+        if (drawModePill) {
+            pillBgPaint.color = Color.argb(
+                if (theme.isDark) 42 else 28,
+                Color.red(activeColor),
+                Color.green(activeColor),
+                Color.blue(activeColor)
+            )
+            canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, pillBgPaint)
+
+            pillTextPaint.color = activeColor
+            WidgetCardDrawer.applyStaleAlpha(pillTextPaint, state.isStale, theme)
+            val pillFm = pillTextPaint.fontMetrics
+            val pillTextY = pillRect.centerY() - (pillFm.ascent + pillFm.descent) * 0.5f
+            canvas.drawText(modeText, cx, pillTextY, pillTextPaint)
+        }
     }
 
     companion object {
